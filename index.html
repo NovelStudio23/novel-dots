@@ -1290,7 +1290,7 @@ body.show-alts .line-block.type-dialogue[data-alts]:not(.alts-current)::after, b
 .el-wrap{display:flex; gap:12px;}
 .el-list{width:150px; flex:none; max-height:420px; overflow-y:auto; border:1px solid var(--chrome-line-strong); border-radius:8px;}
 .el-item{padding:5px 10px; font-size:12.5px; cursor:pointer;} .el-item:hover{background:var(--chrome-bg-soft);}
-.el-item.sel{background:var(--accent); color:#fff;} .el-item.changed::after{content:" \u2022";}
+.el-item.sel{background:var(--accent); color:#fff;} .el-item.changed::after{content:" \2022";}
 .el-form{flex:1; min-width:0; font-size:12.5px;}
 .el-sec{font-weight:600; margin:10px 0 6px; font-size:12.5px;} .el-form .el-sec:first-child{margin-top:0;}
 .el-grid{display:grid; grid-template-columns:1fr 1fr; gap:8px 12px;}
@@ -1300,10 +1300,13 @@ body.show-alts .line-block.type-dialogue[data-alts]:not(.alts-current)::after, b
 .el-checks{display:flex; gap:16px; font-size:12.5px;} .el-checks label{display:flex; gap:5px; align-items:center;}
 .el-note{font-size:11.5px; color:var(--text-chrome-dim); margin-top:10px; line-height:1.4;}
 .ds-slots{display:grid; grid-template-columns:1fr 1fr 1fr; gap:8px; margin-bottom:8px;}
+.sc-search{display:block; width:100%; box-sizing:border-box; height:32px; margin:0 0 10px; padding:0 10px; border-radius:8px; border:1px solid var(--chrome-line-strong); background:var(--canvas); color:var(--text-chrome); font:13px var(--sans); user-select:text; -webkit-user-select:text;}
+.sc-search:focus{border-color:var(--accent);}
+.sc-empty{padding:18px 12px; text-align:center; font-size:12.5px; color:var(--text-chrome-dim);}
 .sc-list{max-height:min(460px, 60vh); overflow-y:auto; border:1px solid var(--chrome-line-strong); border-radius:8px; padding:4px 0;}
 .sc-group{font-weight:600; font-size:12px; padding:8px 12px 4px; color:var(--text-chrome-dim);}
 .sc-row{display:flex; align-items:center; gap:6px; padding:3px 8px 3px 12px; font-size:12.5px;}
-.sc-row.changed .sc-name::after{content:" \u2022"; color:var(--accent);}
+.sc-row.changed .sc-name::after{content:" \2022"; color:var(--accent);}
 .sc-name{flex:1;}
 .sc-keys{min-width:150px; text-align:left; border:1px solid var(--chrome-line-strong); background:var(--canvas); color:var(--text-chrome); border-radius:6px; padding:3px 8px; font:inherit; cursor:pointer;}
 .sc-keys.rec{border-color:var(--accent); color:var(--accent);}
@@ -1463,6 +1466,10 @@ body.show-alts .line-block.type-dialogue[data-alts]:not(.alts-current)::after, b
   position:fixed; top:60px; right:20px; z-index:220; background:var(--chrome-bg); border:1px solid var(--chrome-line-strong);
   border-radius:10px; box-shadow:0 14px 34px rgba(0,0,0,.18); padding:10px; width:300px;
 }
+.fr-popover{touch-action:none;}
+.fr-grip{height:14px; margin:-6px 0 2px; display:flex; align-items:center; justify-content:center; cursor:grab; touch-action:none;}
+.fr-grip::before{content:""; width:34px; height:4px; border-radius:2px; background:var(--chrome-line-strong); opacity:.8;}
+.fr-popover.fr-moving .fr-grip{cursor:grabbing;}
 .fr-row{display:flex; align-items:center; gap:6px; margin-bottom:7px;}
 .fr-row:last-child{margin-bottom:0;}
 .fr-row input[type=text]{
@@ -1754,7 +1761,8 @@ body.ruler-h-on #canvasHint{top:32px;}
 .tl-milestone.ms-dim{opacity:.28;}
 .tl-milestone.ms-auto{background:var(--chrome-bg); border-color:var(--accent);}
 .tl-milestone.ms-cur{box-shadow:0 0 0 3px var(--chrome-bg), 0 0 0 5px var(--accent), 0 0 12px 5px color-mix(in srgb, var(--accent) 40%, transparent);}
-#msPane{position:relative; flex:1; min-width:0; display:flex; flex-direction:column; background:var(--canvas); border-left:2px solid var(--chrome-line-strong);}
+#msPane{position:relative; flex:1; min-width:0; display:flex; flex-direction:column; background:var(--canvas);}
+#msPane::before{content:""; position:absolute; left:0; top:0; bottom:0; width:2px; background:var(--chrome-line-strong); z-index:3; pointer-events:none;}
 #msPane .cp-head{flex:none; display:flex; align-items:baseline; gap:12px; min-height:44px; padding:8px 14px; font:600 12.5px var(--sans); color:var(--text-chrome); background:var(--chrome-bg); border-bottom:1px solid var(--chrome-line);}
 #msPane .cp-title{overflow:hidden; text-overflow:ellipsis; white-space:nowrap; min-width:0;}
 #msPane .msp-sub{font-weight:400; font-size:11.5px; color:var(--text-chrome-dim); white-space:nowrap;}
@@ -5271,8 +5279,118 @@ function autoCloseCharacterExtension(block){
    line's innerHTML (see createLineElement / serializeLines) so formatting survives reload,
    undo/redo, and splitting/merging lines. */
 const INLINE_COMMANDS={bold:'bold', italic:'italic', underline:'underline', strike:'strikeThrough'};
+/* ---- Bold / Italic / Underline / Strikethrough on a MIXED selection ----
+   The browser's own toggle decides from its own idea of "is this on?", and for a selection that is
+   partly formatted the browsers disagree (and Chrome's strikethrough / underline even take the
+   formatting OFF on the first press). So the app checks the result itself: if every piece of
+   selected text carries the format it should now be taken off, otherwise put on everywhere; if
+   the browser did not end up there, the app finishes the job by hand on the text itself. */
+const INLINE_FMT_TAGS={bold:['B','STRONG'], italic:['I','EM'], underline:['U','INS'], strike:['STRIKE','S','DEL']};
+const INLINE_FMT_MAKE={bold:'b', italic:'i', underline:'u', strike:'strike'};
+function inlineFmtEl(el, kind){
+  if(!el || el.nodeType!==1) return false;
+  if(INLINE_FMT_TAGS[kind].includes(el.tagName)) return true;
+  if(el.tagName==='SPAN' && el.style){
+    const st=el.style, td=(st.textDecorationLine||st.textDecoration||'');
+    if(kind==='bold') return /^(bold|bolder|[6-9]00)$/.test(st.fontWeight);
+    if(kind==='italic') return st.fontStyle==='italic';
+    if(kind==='underline') return /underline/.test(td);
+    if(kind==='strike') return /line-through/.test(td);
+  }
+  return false;
+}
+function inlineFmtHost(node){
+  const el=node.nodeType===1 ? node : node.parentElement;
+  return el ? (el.closest('.line-block, .note-body') || el.closest('[contenteditable]')) : null;
+}
+function inlineFmtAncestor(node, kind, host){
+  for(let el=node.parentNode; el && el!==host && el.nodeType===1; el=el.parentNode){ if(inlineFmtEl(el, kind)) return el; }
+  return null;
+}
+// The text nodes the selection touches, with the part of each that is selected.
+function inlineFmtPieces(range){
+  const out=[], root=range.commonAncestorContainer.nodeType===3 ? range.commonAncestorContainer.parentNode : range.commonAncestorContainer;
+  const walker=document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  const test=n=>{
+    if(!range.intersectsNode(n) || !n.parentElement || !n.parentElement.isContentEditable) return;
+    const a=n===range.startContainer ? range.startOffset : 0, z=n===range.endContainer ? range.endOffset : n.nodeValue.length;
+    if(z>a) out.push({node:n, a, z});
+  };
+  if(range.commonAncestorContainer.nodeType===3) test(range.commonAncestorContainer);
+  else while(walker.nextNode()) test(walker.currentNode);
+  return out;
+}
+function inlineFmtAll(kind, pieces){
+  return pieces.length>0 && pieces.every(pc=>!!inlineFmtAncestor(pc.node, kind, inlineFmtHost(pc.node)));
+}
+// Takes `node` out of `anc` (splitting it) so the text is no longer inside it.
+function inlineFmtLiftOut(node, anc){
+  let cur=node;
+  while(cur.parentNode!==anc.parentNode){
+    const par=cur.parentNode, right=par.cloneNode(false);
+    while(cur.nextSibling) right.appendChild(cur.nextSibling);
+    par.after(cur); cur.after(right);
+  }
+}
+function inlineFmtTidy(host, kind){
+  if(!host) return;
+  const fmt=new Set(INLINE_FMT_TAGS[kind]);
+  // empty leftovers
+  Array.from(host.querySelectorAll('*')).forEach(el=>{ if(fmt.has(el.tagName) && !el.firstChild) el.remove(); });
+  // neighbours of the same kind become one
+  const merge=el=>{
+    let c=el.firstChild;
+    while(c){
+      const n=c.nextSibling;
+      if(c.nodeType===1 && n && n.nodeType===1 && c.tagName===n.tagName && fmt.has(c.tagName) && !c.attributes.length && !n.attributes.length){
+        while(n.firstChild) c.appendChild(n.firstChild); n.remove(); continue;
+      }
+      c=n;
+    }
+    for(let k=el.firstChild; k; k=k.nextSibling) if(k.nodeType===1) merge(k);
+  };
+  merge(host);
+}
+function inlineFmtSetByHand(kind, on){
+  const sel=window.getSelection(); if(!sel.rangeCount) return false;
+  const range=sel.getRangeAt(0), pieces=inlineFmtPieces(range); if(!pieces.length) return false;
+  const nodes=[];
+  pieces.forEach(pc=>{                     // cut the text at the edges of the selection
+    let n=pc.node, a=pc.a, z=pc.z;
+    if(a>0){ n=n.splitText(a); z-=a; }
+    if(z<n.nodeValue.length) n.splitText(z);
+    nodes.push(n);
+  });
+  const hosts=new Set();
+  nodes.forEach(n=>{
+    const host=inlineFmtHost(n); hosts.add(host);
+    if(on){
+      if(!inlineFmtAncestor(n, kind, host)){ const el=document.createElement(INLINE_FMT_MAKE[kind]); n.parentNode.insertBefore(el, n); el.appendChild(n); }
+    } else {
+      let anc; while((anc=inlineFmtAncestor(n, kind, host))) inlineFmtLiftOut(n, anc);
+    }
+  });
+  hosts.forEach(h=>inlineFmtTidy(h, kind));
+  try{
+    const r=document.createRange(); r.setStart(nodes[0], 0); r.setEnd(nodes[nodes.length-1], nodes[nodes.length-1].nodeValue.length);
+    sel.removeAllRanges(); sel.addRange(r);
+  }catch(err){}
+  hosts.forEach(h=>{ if(h) h.normalize(); });      // joins the cut pieces again (the selection follows)
+  hosts.forEach(h=>{ if(h && !h.classList.contains('line-block')) h.dispatchEvent(new Event('input', {bubbles:true})); });   // a note / beat saves itself on input
+  return true;
+}
+function toggleInlineFormat(kind){
+  const cmd=INLINE_COMMANDS[kind]||kind;
+  const sel=window.getSelection();
+  if(!sel.rangeCount || sel.isCollapsed){ document.execCommand(cmd, false, null); return; }   // a caret: what is typed next
+  const before=inlineFmtAll(kind, inlineFmtPieces(sel.getRangeAt(0)));
+  document.execCommand(cmd, false, null);
+  if(!sel.rangeCount) return;
+  const pieces=inlineFmtPieces(sel.getRangeAt(0));
+  if(pieces.length && inlineFmtAll(kind, pieces)===before) inlineFmtSetByHand(kind, !before);   // the browser did not get there
+}
 function applyInlineFormat(kind){
-  document.execCommand(INLINE_COMMANDS[kind]||kind, false, null);
+  toggleInlineFormat(kind);
   scheduleReflow(); scheduleSnapshot(); scheduleAutosave();
   refreshFormatButtonStates();
 }
@@ -11196,7 +11314,7 @@ function createNoteDOM(note){
     const kind=noteFormatKindForKey(e);
     if(!kind) return;
     e.preventDefault(); e.stopPropagation();
-    document.execCommand(INLINE_COMMANDS[kind], false, null);
+    toggleInlineFormat(kind);
     saveBody(); refreshFormatButtonStates();
   });
   body.addEventListener('contextmenu', function(e){ e.stopPropagation(); });
@@ -16744,11 +16862,35 @@ function msLayoutEnter(){
     '<button type="button" class="msp-back" id="mspBack">\u2190 Back to Script</button>';
   viewport.after(pane);
   pane.querySelector('#mspBack').addEventListener('click', ()=>msPreviewClose());
-  compareFitLeft();
+  msFitStart();
   window.addEventListener('resize', msSizePage);
+}
+/* While the preview shows, the two scripts always share the room 1 : 1 (the CSS gives both the same
+   width). Whenever that width changes -- a sidebar opened or closed, the window resized -- this
+   script is fitted to its half again (never larger than the zoom it had when the preview opened),
+   keeping the line at the middle of the view where it was, and the preview's page is fitted too. */
+var _msBaseZoom=1, _msRO=null, _msLastW=0;
+function msFit(){
+  if(!_msSplit) return;
+  const r=viewport.getBoundingClientRect(); if(r.width<60) return;
+  _msLastW=r.width;
+  const wy=(r.height/2-pan.y)/zoom;
+  zoom=clamp(Math.min(_msBaseZoom, (r.width-48)/PAGE_W), 0.2, 2.5);
+  pan.x=(r.width-PAGE_W*zoom)/2; pan.y=r.height/2-wy*zoom;
+  applyTransform(); msSizePage();
+}
+function msFitStart(){
+  _msBaseZoom=zoom; _msLastW=0;
+  if(window.ResizeObserver){
+    _msRO=new ResizeObserver(()=>{ if(!_msSplit) return; const w=viewport.getBoundingClientRect().width; if(Math.abs(w-_msLastW)>0.5) msFit(); else msSizePage(); });
+    _msRO.observe(viewport);
+    const pn=document.getElementById('msPane'); if(pn) _msRO.observe(pn);
+  }
+  requestAnimationFrame(msFit);
 }
 function msLayoutExit(){
   if(!_msSplit) return;
+  if(_msRO){ _msRO.disconnect(); _msRO=null; }
   window.removeEventListener('resize', msSizePage);
   const pane=document.getElementById('msPane'); if(pane) pane.remove();
   const r=_msRestore||{};
@@ -16762,7 +16904,7 @@ function msLayoutExit(){
 }
 function msSizePage(){
   const sc=document.getElementById('mspScroll'), page=document.getElementById('mspPage'); if(!sc || !page) return;
-  page.style.zoom=String(Math.max(0.25, Math.min(1, (sc.clientWidth-32)/PAGE_W)));
+  page.style.zoom=String(Math.max(0.25, Math.min(1, (sc.clientWidth-48)/PAGE_W)));   // 48 = the same margin the script on the left keeps, so both pages come out the same size
 }
 if(window.ResizeObserver) new ResizeObserver(()=>{ if(_msSplit) msSizePage(); }).observe(document.getElementById('mainArea'));
 // Wraps every match of `term` inside `root`'s text in <mark class="ms-hit">; one group of marks per match.
@@ -16892,6 +17034,33 @@ document.addEventListener('keydown', function(e){
   e.preventDefault(); msPreviewClose();
 }, true);
 
+/* Find and Replace can be dragged (by the little bar at the top, or by any empty part of the box), so
+   they never have to cover the sidebar's Hide button or anything else. The place is remembered for
+   the session and shared by both boxes; double-clicking the bar puts the box back in its corner. */
+var _frPos=null;
+function frApplyPos(pop){
+  if(!pop || !_frPos) return;
+  const w=pop.offsetWidth||300;
+  const l=clamp(_frPos.left, 60-w, window.innerWidth-60), t=clamp(_frPos.top, 0, Math.max(0, window.innerHeight-40));
+  pop.style.left=l+'px'; pop.style.top=t+'px'; pop.style.right='auto';
+}
+function frMakeDraggable(pop){
+  frApplyPos(pop);
+  pop.addEventListener('pointerdown', e=>{
+    if(e.button!==0) return;
+    if(e.target.closest('input, button, label, select, textarea, a')) return;
+    const r=pop.getBoundingClientRect(), sx=e.clientX, sy=e.clientY;
+    try{ pop.setPointerCapture(e.pointerId); }catch(err){}
+    pop.classList.add('fr-moving');
+    const mv=ev=>{ _frPos={left:r.left+ev.clientX-sx, top:r.top+ev.clientY-sy}; frApplyPos(pop); };
+    const up=()=>{ pop.classList.remove('fr-moving'); pop.removeEventListener('pointermove', mv); pop.removeEventListener('pointerup', up); pop.removeEventListener('pointercancel', up); };
+    pop.addEventListener('pointermove', mv); pop.addEventListener('pointerup', up); pop.addEventListener('pointercancel', up);
+    e.preventDefault();
+  });
+  const grip=pop.querySelector('.fr-grip');
+  if(grip) grip.addEventListener('dblclick', ()=>{ _frPos=null; pop.style.left=''; pop.style.top=''; pop.style.right=''; });
+}
+window.addEventListener('resize', ()=>{ frApplyPos(document.getElementById('findPopover')); frApplyPos(document.getElementById('replacePopover')); });
 function closeFindPopover(){ const p=document.getElementById('findPopover'); if(p) p.remove(); msSearchStop(); }
 function closeReplacePopover(){ const p=document.getElementById('replacePopover'); if(p) p.remove(); }
 const CHEVRON_UP_SVG='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" width="13" height="13"><path d="M6 15l6-6 6 6"/></svg>';
@@ -16902,6 +17071,7 @@ function openFindPopover(){
   if(existing){ const inp=document.getElementById('fpInput'); inp.focus(); inp.select(); return; }
   const pop=document.createElement('div'); pop.id='findPopover'; pop.className='fr-popover';
   pop.innerHTML=
+    '<div class="fr-grip" title="Drag to move"></div>'+
     '<div class="fr-row">'+
       '<input type="text" id="fpInput" placeholder="Find in script" value="'+escapeHtml(findTerm||'')+'">'+
       '<span class="fr-count" id="fpCount"></span>'+
@@ -16914,6 +17084,7 @@ function openFindPopover(){
     '<div class="fr-msinfo" id="fpMsInfo" hidden></div>'+
     '<div class="fr-actions"><span></span><button type="button" class="fr-link-btn" id="fpReplaceLink">Replace…</button></div>';
   document.body.appendChild(pop);
+  frMakeDraggable(pop);
   const input=document.getElementById('fpInput');
   input.addEventListener('input', ()=>runFind(input.value, true));
   input.addEventListener('keydown', function(e){
@@ -16945,6 +17116,7 @@ function openReplacePopover(prefillFind){
   if(existing){ document.getElementById('rpFind').focus(); return; }
   const pop=document.createElement('div'); pop.id='replacePopover'; pop.className='fr-popover';
   pop.innerHTML=
+    '<div class="fr-grip" title="Drag to move"></div>'+
     '<div class="fr-row">'+
       '<input type="text" id="rpFind" placeholder="Find" value="'+escapeHtml(prefillFind!==undefined?prefillFind:(findTerm||''))+'">'+
       '<span class="fr-count" id="rpCount"></span>'+
@@ -16960,6 +17132,7 @@ function openReplacePopover(prefillFind){
       '<button type="button" class="fr-btn primary" id="rpAll">Replace All</button>'+
     '</div></div>';
   document.body.appendChild(pop);
+  frMakeDraggable(pop);
   const findInput=document.getElementById('rpFind');
   findInput.addEventListener('input', ()=>runFind(findInput.value, true));
   findInput.addEventListener('keydown', function(e){
@@ -17671,7 +17844,8 @@ function closeProjectTrash(){
   document.getElementById('btnProjectTrash').classList.remove('on');
   document.getElementById('btnProjectTrash').setAttribute('aria-pressed','false');
 }
-document.getElementById('btnProjectTrash').addEventListener('click', ()=>{ if(document.getElementById('projTrashView').hidden) openProjectTrash(); else closeProjectTrash(); });
+function toggleProjectTrash(){ if(document.getElementById('projTrashView').hidden) openProjectTrash(); else closeProjectTrash(); }
+document.getElementById('btnProjectTrash').addEventListener('click', toggleProjectTrash);
 document.getElementById('ptvBack').addEventListener('click', closeProjectTrash);
 // The Trash lies inside the canvas, whose own handlers pan it on a wheel turn and take every press: the
 // Trash is not the canvas, so none of that reaches it (the scroll bar, the wheel and text selection work).
@@ -17685,7 +17859,7 @@ document.getElementById('ptvEmptyNotes').addEventListener('click', async ()=>{
   if(await confirmModal('Empty Deleted Notes','Delete all '+projectTrash.notes.length+' deleted note(s) for good? This cannot be undone.','Delete Forever', true)){ projectTrash.notes=[]; ptrashChanged(); }
 });
 document.addEventListener('keydown', e=>{
-  if(e.key==='Escape' && !document.getElementById('projTrashView').hidden && !document.querySelector('.modal-overlay')){ e.preventDefault(); e.stopPropagation(); closeProjectTrash(); }
+  if(e.key==='Escape' && !document.getElementById('projTrashView').hidden && !document.querySelector('.modal-overlay:not(.hidden)')){ e.preventDefault(); e.stopPropagation(); closeProjectTrash(); }
 }, true);
 window.addEventListener('resize', ()=>{
   const v=document.getElementById('projTrashView'); if(v.hidden) return;
@@ -22870,20 +23044,42 @@ function shortcutGroups(){
   if(macroRows.length) groups.splice(groups.length-2, 0, {title:'Macros (this project)', rows:macroRows});
   return groups.filter(g=>g.rows.length);
 }
+/* Searching the shortcut lists: every word typed has to appear in the command's name, its group or
+   its keys. A key is found both as it is shown (Ctrl+Shift+X, ⌘B) and by the words people say
+   ("cmd", "ctrl", "option", "shift"), so "cmd b" and "strike" both work. */
+function scKeyWords(combos){
+  return (combos||[]).map(c=>c+' '+comboLabel(c)+' '+String(c).replace(/Mod/g,'Mod Cmd Command Ctrl Control').replace(/Alt/g,'Alt Option').replace(/\+/g,' ')).join(' ');
+}
+function scQueryMatch(q, parts){
+  const words=String(q||'').toLowerCase().split(/\s+/).filter(Boolean);
+  if(!words.length) return true;
+  const hay=parts.join(' ').toLowerCase();
+  return words.every(w=>hay.includes(w));
+}
 function openShortcutsModal(){
-  const groupsHtml=shortcutGroups().map(g=>
-    '<div class="shortcuts-group-title">'+escapeHtml(g.title)+'</div>'+
-    g.rows.map(r=>'<div class="shortcut-row"><span class="sc-label">'+escapeHtml(r[0])+'</span><span class="sc-key">'+escapeHtml(r[1])+'</span></div>').join('')
-  ).join('');
+  let query='';
+  const buildGroups=()=>{
+    const html=shortcutGroups().map(g=>{
+      const rows=g.rows.filter(r=>scQueryMatch(query, [r[0], g.title, r[1], String(r[1]).replace(/\+/g,' ').replace(/Ctrl/g,'Ctrl Cmd Control').replace(/Alt/g,'Alt Option')]));
+      if(!rows.length) return '';
+      return '<div class="shortcuts-group-title">'+escapeHtml(g.title)+'</div>'+
+        rows.map(r=>'<div class="shortcut-row"><span class="sc-label">'+escapeHtml(r[0])+'</span><span class="sc-key">'+escapeHtml(r[1])+'</span></div>').join('');
+    }).join('');
+    return html || '<div class="sc-empty">No shortcut matches \u201C'+escapeHtml(query)+'\u201D</div>';
+  };
   modalRoot.innerHTML=
     '<div class="modal-box wide">'+
       '<div class="modal-title">Keyboard Shortcuts</div>'+
-      '<div class="shortcuts-scroll">'+groupsHtml+'</div>'+
+      '<input type="search" class="sc-search" id="mScSearch" placeholder="Search shortcuts\u2026 (a name or a key)" autocomplete="off" spellcheck="false">'+
+      '<div class="shortcuts-scroll">'+buildGroups()+'</div>'+
       '<div class="modal-actions"><button class="modal-btn" id="mScCustomize">Customize\u2026</button><button class="modal-btn primary" id="mScClose">Close</button></div>'+
     '</div>';
   modalRoot.classList.remove('hidden');
   document.getElementById('mScClose').addEventListener('click', closeModal);
   document.getElementById('mScCustomize').addEventListener('click', ()=>openShortcutsDialog());
+  const si=document.getElementById('mScSearch');
+  si.addEventListener('input', ()=>{ query=si.value; modalRoot.querySelector('.shortcuts-scroll').innerHTML=buildGroups(); });
+  si.focus();
 }
 
 /* =========================================================
@@ -24171,6 +24367,22 @@ document.addEventListener('keydown', e=>{
   e.preventDefault(); e.stopImmediatePropagation();
   deleteSelectionToTrash();
 }, true);
+/* OPEN / CLOSE THE TRASH from the keyboard. Default key Cmd+Option+T (Ctrl+Alt+T elsewhere), the command
+   'view:trash'; the same press opens the project Trash and closes it again (Esc closes it too). A key
+   reassigned in Keyboard Shortcuts is run by the shortcut handler instead, so this runs only while the
+   command still has its default. It works wherever the focus is in the project (script, a note, the
+   pinboard, the Trash itself), and leaves the caret where it is. */
+document.addEventListener('keydown', e=>{
+  if(!state.projectId || !modalRoot.classList.contains('hidden')) return;
+  if(customShortcuts['view:trash']) return;
+  const combo=comboFromEvent(e);
+  if(!combo) return;
+  const c=COMMANDS.find(x=>x.id==='view:trash');
+  if(!c || !c.keys.includes(combo)) return;
+  if(e.target && e.target.closest && e.target.closest('input, textarea, select') && !content.contains(e.target)) return;
+  e.preventDefault(); e.stopImmediatePropagation();
+  toggleProjectTrash();
+}, true);
 document.querySelectorAll('#ribbonTabs .ribbon-tab').forEach(t=>{
   t.addEventListener('mousedown', e=>e.preventDefault()); // never steal a live selection
   t.addEventListener('click', ()=>setRibbonTab(t.dataset.tab));
@@ -25127,6 +25339,7 @@ function addCommand(id, label, group, keys, run){ COMMANDS.push({id, label, grou
   addCommand('production:track','Track Changes','Production',[],()=>setTrackChanges(!tcOn()));
   // The I'm lost button (View tab) from the keyboard: Cmd+Shift+L (Ctrl+Shift+L elsewhere); can be changed in Keyboard Shortcuts.
   addCommand('view:imlost',"I\u2019m Lost \u2014 Back to the Script",'View',['Mod+Shift+L'],()=>imLost());
+  addCommand('view:trash','Open / Close the Trash','View',['Mod+Alt+T'],()=>toggleProjectTrash());
   addCommand('view:scripttop','Go to First Page of Script','View',[],()=>goToScriptEdge('top'));
   addCommand('view:scriptbottom','Go to Bottom of Script','View',[],()=>goToScriptEdge('bottom'));
   addCommand('view:typewriter','Typewriter Mode','View',[],()=>setTypewriter(!twPrefs.on));
@@ -25163,10 +25376,11 @@ function openShortcutsDialog(){
   let work=JSON.parse(JSON.stringify(customShortcuts));
   let workFd=macFdKeys;
   let recording=null;
+  let query='';
   const keysOf=c=>work[c.id] ? work[c.id] : c.keys;
-  const render=()=>{
+  const listHtml=()=>{
     let group='';
-    const rows=COMMANDS.map(c=>{
+    const rows=COMMANDS.filter(c=>scQueryMatch(query, [c.label, c.group, scKeyWords(keysOf(c))])).map(c=>{
       const head=c.group!==group ? '<div class="sc-group">'+escapeHtml(c.group)+'</div>' : ''; group=c.group;
       return head+'<div class="sc-row'+(work[c.id]?' changed':'')+'"><span class="sc-name">'+escapeHtml(c.label)+'</span>'+
         '<button type="button" class="sc-keys'+(recording===c.id?' rec':'')+'" data-rec="'+c.id+'">'+(recording===c.id ? 'Press keys\u2026' : escapeHtml(keysOf(c).map(comboLabel).join(', ')||'\u2014'))+'</button>'+
@@ -25175,11 +25389,14 @@ function openShortcutsDialog(){
     }).join('');
     // The keys the editor handles itself can't be reassigned, but they are
     // shortcuts too: listed after the editable ones, read-only.
-    const fixed=shortcutGroups().map(g=>({title:g.title, rows:g.rows.filter(r=>!COMMANDS.some(c=>c.label===r[0]))})).filter(g=>g.rows.length);
-    const fixedHtml='<div class="sc-group sc-fixed-head">Built-in keys (can\u2019t be changed)</div>'+fixed.map(g=>
+    const fixed=shortcutGroups().map(g=>({title:g.title, rows:g.rows.filter(r=>!COMMANDS.some(c=>c.label===r[0]) && scQueryMatch(query, [r[0], g.title, r[1], String(r[1]).replace(/\+/g,' ').replace(/Ctrl/g,'Ctrl Cmd Control').replace(/Alt/g,'Alt Option')]))})).filter(g=>g.rows.length);
+    const fixedHtml=(fixed.length ? '<div class="sc-group sc-fixed-head">Built-in keys (can\u2019t be changed)</div>' : '')+fixed.map(g=>
       '<div class="sc-group sc-sub">'+escapeHtml(g.title)+'</div>'+g.rows.map(r=>'<div class="sc-row sc-fixed"><span class="sc-name">'+escapeHtml(r[0])+'</span><span class="sc-keys sc-keys-fixed">'+escapeHtml(r[1])+'</span></div>').join('')).join('');
+    return (rows||fixed.length) ? rows+fixedHtml : '<div class="sc-empty">No shortcut matches \u201C'+escapeHtml(query)+'\u201D</div>';
+  };
+  const render=()=>{
     const fdHtml=IS_MAC ? '<label class="sc-layout"><input type="checkbox" id="scMacFd"'+(workFd?' checked':'')+'> Control-key layout: \u23031\u20139 set elements, \u23251\u20139 run macros</label>' : '';
-    modalRoot.innerHTML='<div class="modal-box nd-shortcuts"><div class="modal-title">Keyboard Shortcuts</div>'+fdHtml+'<div class="sc-list">'+rows+fixedHtml+'</div>'+
+    modalRoot.innerHTML='<div class="modal-box nd-shortcuts"><div class="modal-title">Keyboard Shortcuts</div>'+fdHtml+'<input type="search" class="sc-search" id="scSearch" placeholder="Search shortcuts\u2026 (a name or a key)" autocomplete="off" spellcheck="false" value="'+escapeHtml(query)+'"><div class="sc-list">'+listHtml()+'</div>'+
       '<div class="el-note">Click a shortcut, then press the new keys. Keys the browser keeps for itself (such as '+(IS_MAC?'\u2318T or \u2318W':'Ctrl+T or Ctrl+W')+') can\u2019t be used.</div>'+
       '<div class="modal-actions"><button type="button" class="modal-btn" id="scResetAll">Reset All</button><span class="mc-spacer"></span><button type="button" class="modal-btn" id="scCancel">Cancel</button><button type="button" class="modal-btn primary" id="scOk">OK</button></div></div>';
     modalRoot.classList.remove('hidden');
@@ -25203,6 +25420,9 @@ function openShortcutsDialog(){
       work[recording]=[combo]; recording=null; render();
     });
     const rec=box.querySelector('.sc-keys.rec'); if(rec) rec.focus();
+    const si=document.getElementById('scSearch');
+    si.addEventListener('input', ()=>{ query=si.value; box.querySelector('.sc-list').innerHTML=listHtml(); });   // only the list is redrawn, so typing (and a Korean IME) is never interrupted
+    if(!rec && !recording) si.focus();
     const fdBox=document.getElementById('scMacFd');
     if(fdBox) fdBox.addEventListener('change', ()=>{ workFd=fdBox.checked; });
     document.getElementById('scResetAll').addEventListener('click', ()=>{ work={}; recording=null; render(); });
@@ -26910,7 +27130,7 @@ function bbOpenEditor(el, b, typed){
     // its own anywhere, so it is Ctrl/Cmd+Shift+X (as in Word for Mac and Docs).
     // A beat has no italic, so that key does nothing rather than mark text the
     // beat would not keep.
-    if(mod && !e.altKey && e.key.toLowerCase()==='x' && e.shiftKey){ e.preventDefault(); document.execCommand('strikeThrough', false, null); refreshFormatButtonStates(); return; }
+    if(mod && !e.altKey && e.key.toLowerCase()==='x' && e.shiftKey){ e.preventDefault(); toggleInlineFormat('strike'); refreshFormatButtonStates(); return; }
     if(mod && !e.altKey && e.key.toLowerCase()==='i'){ e.preventDefault(); return; }
     // Enter finishes the beat and moves to the cell below it; Shift+Enter
     // (or Alt+Enter) is a new line inside the beat.
