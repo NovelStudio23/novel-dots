@@ -1684,6 +1684,11 @@ body.note-dragging, body.note-dragging *{cursor:grabbing !important;}
 .modal-btn.primary{background:var(--accent); border-color:var(--accent); color:#231D10; font-weight:600;}
 .modal-btn.primary:hover{background:var(--accent-bright);}
 .modal-p{font-size:13px; color:var(--text-chrome-dim); line-height:1.5; margin:0 0 14px;}
+.sv-row{display:flex; align-items:center; gap:6px; margin:0 0 10px;}
+.sv-row input{flex:1; min-width:0; height:34px; box-sizing:border-box; padding:0 10px; border-radius:8px; border:1px solid var(--chrome-line-strong); background:var(--canvas); color:var(--text-chrome); font:13.5px var(--sans); user-select:text; -webkit-user-select:text;}
+.sv-row input:focus{border-color:var(--accent);}
+.sv-row .sv-ext{font-size:13.5px; color:var(--text-chrome-dim); white-space:nowrap;}
+.sv-hint{font-size:12px; margin:0 0 14px;}
 .modal-row{display:flex; gap:8px;}
 .modal-row input{flex:1;}
 
@@ -7074,6 +7079,49 @@ function applyAutoContd(){
     else if(b.dataset.autoContd) delete b.dataset.autoContd;
   });
 }
+/* A (CONT'D) that the WRITER TYPED into a cue (or that came in with a file) goes away by itself as soon
+   as the cue no longer continues its speaker: another character has spoken in between, or the scene
+   has changed -- the same rule that decides whether the automatic (CONT'D) shows. Only while the
+   automatic Mores & Continueds option is on (off, a typed (CONT'D) is the writer's own business),
+   only the (CONT'D) words go (BOB (V.O.) (CONT'D) becomes BOB (V.O.)), dual-dialogue cues are left
+   alone, and the cue the caret is in waits until the caret has left it, so typing is never
+   interrupted. If the speaker comes to continue again, the automatic (CONT'D) takes over. */
+const RE_TYPED_CONTD=/\(\s*CONT(?:['\u2019])?D\s*\)/i;
+const RE_TYPED_CONTD_G=/\s*\(\s*CONT(?:['\u2019])?D\s*\)/gi;
+let _contdHeld=null;
+function pruneStaleTypedContd(){
+  if(readOnlyMode || !(state.pageOptions && state.pageOptions.autoContd)) { _contdHeld=null; return; }
+  const sel=window.getSelection();
+  const inContent=document.activeElement===content || content.contains(document.activeElement);
+  const caretBlock=(inContent && sel && sel.anchorNode) ? (sel.anchorNode.nodeType===1 ? sel.anchorNode : sel.anchorNode.parentElement) : null;
+  const holding=caretBlock && caretBlock.closest ? caretBlock.closest('.line-block') : null;
+  let last=null, changed=false; _contdHeld=null;
+  for(const b of allLineEls()){
+    const t=b.dataset.type;
+    if(t==='scene_heading' || t==='new_act' || t==='end_of_act' || t==='transition'){ last=null; continue; }
+    if(t!=='character') continue;
+    const raw=String(isUnacceptedGuess(b) ? '' : cleanBlockText(b)).replace(/\s+/g,' ').trim();
+    if(!raw) continue;
+    const name=splitCharacterCue(raw).name.toUpperCase();
+    if(!name || isNonCharacterCue(name)) continue;
+    if(RE_TYPED_CONTD.test(raw) && name!==last && !b.dataset.dual){
+      if(b===holding){ _contdHeld=b; }
+      else {
+        const w=document.createTreeWalker(b, NodeFilter.SHOW_TEXT); const nodes=[]; while(w.nextNode()) nodes.push(w.currentNode);
+        nodes.forEach(n=>{ const v=n.nodeValue.replace(RE_TYPED_CONTD_G,''); if(v!==n.nodeValue) n.nodeValue=v; });
+        if(RE_TYPED_CONTD.test(cleanBlockText(b))) b.textContent=cleanBlockText(b).replace(RE_TYPED_CONTD_G,'');   // the words were split across pieces of text
+        changed=true;
+      }
+    }
+    last=name;
+  }
+  if(changed){ scheduleSnapshot(); scheduleAutosave(); }
+}
+document.addEventListener('selectionchange', ()=>{
+  if(!_contdHeld) return;
+  const sel=window.getSelection(), n=sel && sel.anchorNode, el=n ? (n.nodeType===1 ? n : n.parentElement) : null;
+  if(!el || !el.closest || el.closest('.line-block')!==_contdHeld){ _contdHeld=null; scheduleReflow(); }   // the caret has left the cue: look again
+});
 /* The lines a printed-page writer (PDF, Word, RTF, web page, Fountain)
    works from: the script as saved, plus the (CONT'D)s the page shows. */
 function exportLines(){
@@ -9079,6 +9127,7 @@ function recomputePaginationCore(){
   applyShownCaseAll();       // Replace, macros, dictation, the Navigator: text reads as the page shows it
   const blocks=Array.from(content.children).filter(el=>el.classList.contains('line-block'));
   renumberScenes();          // a new or deleted scene heading changes the numbering
+  pruneStaleTypedContd();    // a (CONT'D) the writer typed goes when the speaker no longer continues
   applyAutoContd();          // a cue's (CONT'D) is part of what gets measured
   applyDualDialogueLayout(); // must run before anything measures block positions
   if(continuousView){ recomputePaginationContinuous(blocks); return; }
@@ -14387,9 +14436,10 @@ function openReportsModal(){
     t.addEventListener('click', ()=>{ _reportTab=t.dataset.key; draw(); });
   });
   document.getElementById('reportClose').addEventListener('click', closeModal);
-  document.getElementById('reportCSV').addEventListener('click', ()=>{
+  document.getElementById('reportCSV').addEventListener('click', async ()=>{
     const r=REPORTS.find(x=>x.key===_reportTab);
-    const ok=downloadBlob('novel-dots-'+_reportTab+'.csv', reportToCSV(built[_reportTab]), 'text/csv');
+    const ok=await downloadBlob(projectFileBase('report-'+_reportTab)+'.csv', reportToCSV(built[_reportTab]), 'text/csv');
+    if(ok==='cancel') return;
     showToast(ok ? (r?r.name:'Report')+' report downloaded' : 'Download blocked by the browser');
   });
   draw();
@@ -14676,9 +14726,10 @@ function openBreakdownModal(){
     b.addEventListener('click', ()=>{ _breakdownView=b.dataset.key; draw(); });
   });
   document.getElementById('bdClose').addEventListener('click', closeModal);
-  document.getElementById('bdCSV').addEventListener('click', ()=>{
-    const ok=downloadBlob('novel-dots-breakdown-'+_breakdownView+'.csv',
+  document.getElementById('bdCSV').addEventListener('click', async ()=>{
+    const ok=await downloadBlob(projectFileBase('breakdown-'+_breakdownView)+'.csv',
       reportToCSV(breakdownTable(model, _breakdownView)), 'text/csv');
+    if(ok==='cancel') return;
     showToast(ok ? 'Breakdown downloaded' : 'Download blocked by the browser');
   });
   draw();
@@ -17928,14 +17979,106 @@ function scriptToText(){
     return txt;
   }).join('\n\n');
 }
-function downloadBlob(filename, text, mime){
+/* =========================================================
+   SAVING A FILE (exports, backups, reports) -- the writer names it and chooses where it goes
+   ---------------------------------------------------------
+   Where the browser has the system's Save window (showSaveFilePicker: Chrome, Edge) that window opens,
+   so the name AND the folder are chosen there. Where it does not (Safari, Firefox) a Save window of the
+   app's own opens: the name can be changed, and the file then goes to the browser's download folder
+   (a web page cannot choose a folder there; the browser's own setting "ask where to save each
+   download" does that). The name offered is  <project title>_noveldots.<ext> ; if the app has already
+   saved a file of that name, _v2, _v3 ... follow. downloadBlob() resolves true (saved), false (the
+   browser refused) or 'cancel' (the writer cancelled -- nothing to report). */
+const SAVED_NAMES_KEY='novel-dots-saved-file-names', SAVED_NAMES_MAX=500;
+let _savedNames=null;
+async function loadSavedNames(){
+  if(_savedNames) return _savedNames;
+  _savedNames=new Set();
   try{
-    const blob=new Blob([text],{type:mime});
-    const url=URL.createObjectURL(blob);
-    const a=document.createElement('a'); a.href=url; a.download=filename;
-    document.body.appendChild(a); a.click(); a.remove();
-    setTimeout(()=>URL.revokeObjectURL(url), 4000);
-    return true;
+    const r=await _dbGetAny.call(dbStorage, SAVED_NAMES_KEY);
+    const arr=JSON.parse((r && r.value) || '[]');
+    if(Array.isArray(arr)) arr.forEach(n=>_savedNames.add(String(n)));
+  }catch(err){}
+  return _savedNames;
+}
+async function rememberSavedName(name){
+  const set=await loadSavedNames();
+  set.delete(name.toLowerCase()); set.add(name.toLowerCase());
+  while(set.size>SAVED_NAMES_MAX) set.delete(set.values().next().value);
+  try{ await _dbSetAny.call(dbStorage, SAVED_NAMES_KEY, JSON.stringify(Array.from(set))); }catch(err){}
+}
+function splitFileName(name){
+  const m=/(\.[A-Za-z0-9]{1,8})$/.exec(name);
+  return m ? {base:name.slice(0,-m[1].length), ext:m[1]} : {base:name, ext:''};
+}
+function cleanFileBase(s){ return String(s||'').replace(/[\\/:*?"<>|\u0000-\u001f]+/g,' ').replace(/\s+/g,' ').trim().slice(0,120); }
+function pickerTypes(ext, mime, desc){
+  if(!ext) return undefined;
+  const accept={}; accept[mime||'application/octet-stream']=[ext];
+  return [{description:desc||'File', accept}];
+}
+async function writeThroughPicker(blob, name, mime){
+  const sp=splitFileName(name);
+  const h=await window.showSaveFilePicker({suggestedName:name, types:pickerTypes(sp.ext, mime, sp.ext.slice(1).toUpperCase()+' file')});
+  const w=await h.createWritable(); await w.write(blob); await w.close();
+  return h.name || name;
+}
+function browserDownload(blob, name){
+  const url=URL.createObjectURL(blob);
+  const a=document.createElement('a'); a.href=url; a.download=name;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(()=>URL.revokeObjectURL(url), 4000);
+}
+// The app's own Save window: the name can be changed; "Choose Location…" appears where the browser can do it.
+function saveNameDialog(blob, name, mime){
+  return new Promise(resolve=>{
+    const sp=splitFileName(name), canPick=!!window.showSaveFilePicker;
+    let settled=false;
+    const done=v=>{ if(settled) return; settled=true; obs.disconnect(); resolve(v); };
+    modalRoot.innerHTML=
+      '<div class="modal-box">'+
+        '<div class="modal-title">Save File</div>'+
+        '<div class="sv-row"><input type="text" id="svName" value="'+escapeHtml(sp.base)+'" spellcheck="false" autocomplete="off"><span class="sv-ext">'+escapeHtml(sp.ext)+'</span></div>'+
+        '<p class="modal-p sv-hint">'+(canPick ? 'Press Save for your Downloads folder, or Choose Location\u2026 to pick a folder.' : 'Your browser saves it to its download folder. (To be asked where each file goes, turn on that option in the browser\u2019s settings.)')+'</p>'+
+        '<div class="modal-actions"><button class="modal-btn" id="svCancel">Cancel</button>'+(canPick ? '<button class="modal-btn" id="svPick">Choose Location\u2026</button>' : '')+'<button class="modal-btn primary" id="svSave">Save</button></div>'+
+      '</div>';
+    modalRoot.classList.remove('hidden');
+    const input=document.getElementById('svName');
+    const finalName=()=>(cleanFileBase(input.value) || cleanFileBase(sp.base) || 'Untitled')+sp.ext;
+    const obs=new MutationObserver(()=>{ if(!document.getElementById('svSave')) done('cancel'); });   // closed by Esc or a click outside
+    obs.observe(modalRoot, {childList:true});
+    document.getElementById('svCancel').addEventListener('click', ()=>{ closeModal(); done('cancel'); });
+    document.getElementById('svSave').addEventListener('click', async ()=>{
+      const n=finalName();
+      try{ browserDownload(blob, n); await rememberSavedName(n); closeModal(); done(true); }catch(err){ closeModal(); done(false); }
+    });
+    const pick=document.getElementById('svPick');
+    if(pick) pick.addEventListener('click', async ()=>{
+      try{ const saved=await writeThroughPicker(blob, finalName(), mime); await rememberSavedName(saved); closeModal(); done(true); }
+      catch(err){ if(err && err.name==='AbortError') return; closeModal(); done(false); }
+    });
+    input.addEventListener('keydown', e=>{ if(e.key==='Enter'){ e.preventDefault(); document.getElementById('svSave').click(); } });
+    input.focus(); input.select();
+  });
+}
+async function downloadBlob(filename, data, mime){
+  try{
+    const blob=(data instanceof Blob) ? data : new Blob([data], {type:mime});
+    const used=await loadSavedNames();
+    const sp=splitFileName(filename);
+    let name=filename, v=1;
+    while(used.has(name.toLowerCase())){ v++; name=sp.base+'_v'+v+sp.ext; }
+    if(window.showSaveFilePicker){
+      try{
+        const saved=await writeThroughPicker(blob, name, mime);
+        await rememberSavedName(saved);
+        return true;
+      }catch(err){
+        if(err && err.name==='AbortError') return 'cancel';
+        // anything else (e.g. too long since the click for the browser to allow the window): the app's own window
+      }
+    }
+    return await saveNameDialog(blob, name, mime);
   }catch(err){ return false; }
 }
 function showExportModal(title, text){
@@ -17958,7 +18101,8 @@ async function exportProjectJSON(){
   const named=await namedMilestonesForExport(state.projectId);
   if(named.length) data.milestones=(legacyMilestones||[]).concat(named);
   const text=JSON.stringify(data, null, 2);
-  const ok=downloadBlob('novel-dots-project.json', text, 'application/json');
+  const ok=await downloadBlob(projectFileBase()+'.json', text, 'application/json');
+  if(ok==='cancel') return;
   showExportModal('Export Project (.json)'+(ok?'':' — download blocked'), text);
 }
 /* =========================================================
@@ -18010,16 +18154,15 @@ async function buildBackup(pid){
     project, milestones, settings, stats};
 }
 function backupFileName(title){
-  const safe=String(title||'Untitled Screenplay').replace(/[\\/:*?"<>|]+/g,' ').replace(/\s+/g,' ').trim() || 'Untitled Screenplay';
-  const d=new Date(), pad=n=>String(n).padStart(2,'0');
-  return safe+' - Novel Dots backup '+d.getFullYear()+'-'+pad(d.getMonth()+1)+'-'+pad(d.getDate())+'.json';
+  return projectFileBase('backup', title)+'.json';
 }
 async function exportFullBackup(pid){
   pid=(typeof pid==='string' && pid) ? pid : state.projectId;
   const b=await buildBackup(pid);
   if(!b){ showToast('Could not read that project to back it up'); return; }
   const text=JSON.stringify(b);
-  const ok=downloadBlob(backupFileName(b.project.projectTitle), text, 'application/json');
+  const ok=await downloadBlob(backupFileName(b.project.projectTitle), text, 'application/json');
+  if(ok==='cancel') return;
   if(!ok){ showExportModal('Full backup (.json) \u2014 download blocked', text); return; }
   const kb=Math.max(1, Math.round(text.length/1024));
   showToast('Backup saved \u2014 '+(kb>=1024 ? (kb/1024).toFixed(1)+' MB' : kb+' KB')+(b.milestones.length ? ', '+b.milestones.length+' milestone'+(b.milestones.length===1?'':'s') : ''));
@@ -18067,9 +18210,10 @@ async function peekBackup(file){
   if(scriptFileKind(file.name).kind!=='project') return null;
   try{ const data=JSON.parse(await file.text()); return isBackupData(data) ? data : null; }catch(err){ return null; }
 }
-function exportScriptTXT(){
+async function exportScriptTXT(){
   const text=scriptToText();
-  const ok=downloadBlob('screenplay.txt', text, 'text/plain');
+  const ok=await downloadBlob(exportBaseName()+'.txt', text, 'text/plain');
+  if(ok==='cancel') return;
   showExportModal('Export Screenplay (.txt)'+(ok?'':' — download blocked'), text);
 }
 
@@ -18301,7 +18445,7 @@ function fdxBodyParagraphs(lines){
   }
   return out;
 }
-function exportScriptFDX(){
+async function exportScriptFDX(){
   const lines=serializeLines();
   const {titleLines, bodyLines}=splitTitleAndBody(lines);
   const bodyXml=fdxBodyParagraphs(bodyLines.filter(l=>!isNonPrintingType(l.type))).join('\n    ');
@@ -18323,7 +18467,8 @@ function exportScriptFDX(){
     fdxBeatBoardXml()+
     fdxSettingsXml()+
     '</FinalDraft>\n';
-  const ok=downloadBlob('screenplay.fdx', xml, 'application/xml');
+  const ok=await downloadBlob(exportBaseName()+'.fdx', xml, 'application/xml');
+  if(ok==='cancel') return;
   showExportModal('Export Screenplay (.fdx)'+(ok?'':' — download blocked'), xml);
 }
 /* Notes are anchored to the body paragraph they sit in front of, counted
@@ -18976,8 +19121,9 @@ async function exportScriptPDF(opts){
     if(!keep.set.size){ showToast('No pages match — nothing to save'); return; }
     for(let i=out.pageCount-1;i>=0;i--){ if(!keep.set.has(i)) out.doc.deletePage(i+1); }
   }
-  out.doc.save(exportBaseName()+'.pdf');
-  showToast('PDF downloaded');
+  const pdfOk=await downloadBlob(exportBaseName()+'.pdf', out.doc.output('blob'), 'application/pdf');
+  if(pdfOk==='cancel') return;
+  showToast(pdfOk ? 'PDF downloaded' : 'Download blocked by the browser');
 }
 
 /* =========================================================
@@ -19122,7 +19268,12 @@ function exportStartsPage(line){
   return !!(line.pageBreakBefore || (pageLockActive() && line.pageAnchor));
 }
 function exportBaseName(){
-  return 'screenplay';
+  return projectFileBase();
+}
+/* <project title>_noveldots -- the start of the name of every file the app saves. */
+function projectFileBase(suffix, title){
+  const t=cleanFileBase(title!==undefined ? title : state.projectTitle) || 'Untitled Screenplay';
+  return t+'_noveldots'+(suffix ? '_'+suffix : '');
 }
 
 /* ---------------------------------------------------------
@@ -19303,7 +19454,8 @@ async function exportScriptDOCX(){
     const parts=buildDocxParts();
     Object.keys(parts).forEach(name=>zip.file(name, parts[name]));
     const blob=await zip.generateAsync({type:'blob', mimeType:DOCX_MIME, compression:'DEFLATE'});
-    const ok=downloadBlob(exportBaseName()+'.docx', blob, DOCX_MIME);
+    const ok=await downloadBlob(exportBaseName()+'.docx', blob, DOCX_MIME);
+    if(ok==='cancel') return;
     showToast(ok ? 'Word document downloaded' : 'Download blocked by the browser');
   }catch(err){ showToast('Could not build the Word document — '+(err.message||'unknown error')); }
 }
@@ -19405,9 +19557,10 @@ function buildRtf(){
   out+='\\pard\\plain\\f0\\fs24\\par\n}';
   return out;
 }
-function exportScriptRTF(){
+async function exportScriptRTF(){
   const text=buildRtf();
-  const ok=downloadBlob(exportBaseName()+'.rtf', text, 'application/rtf');
+  const ok=await downloadBlob(exportBaseName()+'.rtf', text, 'application/rtf');
+  if(ok==='cancel') return;
   showExportModal('Export Screenplay (.rtf)'+(ok?'':' — download blocked'), text);
 }
 
@@ -19522,9 +19675,10 @@ function buildScriptHtml(){
     (author ? '<meta name="author" content="'+escapeHtml(author)+'">\n' : '')+
     '<title>'+escapeHtml(title)+'</title>\n<style>\n'+css+'\n</style>\n</head>\n<body>\n<main class="script">\n'+html+'\n</main>\n</body>\n</html>\n';
 }
-function exportScriptHTML(){
+async function exportScriptHTML(){
   const text=buildScriptHtml();
-  const ok=downloadBlob(exportBaseName()+'.html', text, 'text/html');
+  const ok=await downloadBlob(exportBaseName()+'.html', text, 'text/html');
+  if(ok==='cancel') return;
   showExportModal('Export Screenplay (.html)'+(ok?'':' — download blocked'), text);
 }
 
@@ -19687,9 +19841,10 @@ function buildFountain(){
   trailingBeats.forEach(emitBeat); // planned past what's written
   return fountainTitlePageBlock(titleLines)+out.join('\n')+'\n';
 }
-function exportScriptFountain(){
+async function exportScriptFountain(){
   const text=buildFountain();
-  const ok=downloadBlob(exportBaseName()+'.fountain', text, 'text/plain');
+  const ok=await downloadBlob(exportBaseName()+'.fountain', text, 'text/plain');
+  if(ok==='cancel') return;
   showExportModal('Export Screenplay (.fountain)'+(ok?'':' — download blocked'), text);
 }
 
@@ -28455,7 +28610,7 @@ function downloadCompareReport(){
     'ins{background:#d8f3ea;text-decoration:none}del{background:#fbdada;color:#9a2b2b}</style></head><body>'+
     '<h1>Script Compare</h1><p><b>From</b> '+escapeHtml(c.labelA)+'<br><b>To</b> '+escapeHtml(c.labelB)+'<br>'+new Date().toLocaleString()+'</p>'+
     '<p>+'+s.added+' added \u00B7 \u2212'+s.removed+' removed \u00B7 ~'+s.edited+' edited \u00B7 '+s.wordsA+' \u2192 '+s.wordsB+' words</p>'+rows+'</body></html>';
-  downloadBlob(exportBaseName()+' - compare.html', html, 'text/html');
+  downloadBlob(projectFileBase('compare')+'.html', html, 'text/html');
 }
 
 /* =========================================================
@@ -28765,7 +28920,7 @@ async function renderMilestoneList(){
     else if(a==='restore'){
       msConfirmThen('Restore this milestone?', 'The script is replaced with the milestone saved '+fmtWhen(v.time)+'. The script as it is now is saved as an automatic milestone first, so nothing is lost.', 'Restore', async ()=>{ await restoreMilestone(id); });
     }
-    else if(a==='dl'){ const data=await loadMilestoneData(state.projectId, id); if(data) downloadBlob(safeFileName(v.title)+' '+new Date(v.time).toISOString().slice(0, 16).replace('T',' ').replace(':','.')+(v.name?' - '+safeFileName(v.name):'')+'.json', JSON.stringify(data), 'application/json'); }
+    else if(a==='dl'){ const data=await loadMilestoneData(state.projectId, id); if(data) downloadBlob(projectFileBase('milestone-'+new Date(v.time).toISOString().slice(0, 16).replace('T','_').replace(':','.')+(v.name?'-'+safeFileName(v.name):''), v.title)+'.json', JSON.stringify(data), 'application/json'); }
     else if(a==='more'){
       const r=b.getBoundingClientRect();
       showContextMenu(r.left-120, r.bottom+4, [
