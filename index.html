@@ -2698,7 +2698,7 @@ body.theme-eye .pen-swatch[data-color="#242424"]{box-shadow:inset 0 0 0 1px rgba
 }
 .note-shot-input:focus, .note-day-input:focus, .note-category-select:focus{outline:none; box-shadow:0 0 0 1px color-mix(in srgb, var(--accent) 60%, transparent), 0 0 5px 1px color-mix(in srgb, var(--accent) 42%, transparent), 0 0 12px 3px color-mix(in srgb, var(--accent) 18%, transparent);}
 
-/* Landing sidebar: folders (as in Apple Notes' sidebar), sorting, and the drag handle. */
+/* Landing sidebar: folders (as in Apple Notes' sidebar), sorting, and dragging a project by any part of its row. */
 .landing-section-label.with-actions{display:flex; align-items:center; justify-content:space-between;}
 .ls-btn{border:none; background:transparent; color:var(--text-chrome-dim); width:24px; height:22px; border-radius:6px; display:inline-flex; align-items:center; justify-content:center; cursor:pointer; padding:0;}
 .ls-btn svg{width:15px; height:15px; fill:none; stroke:currentColor; stroke-width:1.6; stroke-linecap:round; stroke-linejoin:round;}
@@ -2713,11 +2713,8 @@ body.theme-eye .pen-swatch[data-color="#242424"]{box-shadow:inset 0 0 0 1px rgba
 .folder-row.selected svg, .folder-row.selected .fr-count{color:rgba(255,255,255,.88);}
 .folder-row.drop{border-color:var(--accent); background:var(--accent-tint); color:var(--text-chrome);}
 .folder-row.drop svg{color:var(--accent);}
-.project-row .pr-grip{flex:none; width:22px; height:26px; border:none; background:transparent; padding:0; display:flex; align-items:center; justify-content:center; color:var(--text-chrome-dim); opacity:.45; cursor:grab; touch-action:none; border-radius:5px;}
-.project-row .pr-grip svg{width:14px; height:14px; stroke:currentColor; stroke-width:1.7; stroke-linecap:round; fill:none;}
-.project-row:hover .pr-grip{opacity:.9;}
-.project-row .pr-grip:active{cursor:grabbing;}
-.project-row.selected .pr-grip{color:rgba(255,255,255,.9);}
+.project-row{user-select:none; -webkit-user-select:none; -webkit-touch-callout:none;}
+body.pr-dragging, body.pr-dragging *{cursor:grabbing !important; user-select:none !important; -webkit-user-select:none !important;}
 .project-row.dragging{opacity:.35;}
 .project-row.drop-before{box-shadow:inset 0 2px 0 var(--accent);}
 .project-row.drop-after{box-shadow:inset 0 -2px 0 var(--accent);}
@@ -22193,7 +22190,6 @@ function selectLandingFolder(sel){
 }
 const FOLDER_ALL_SVG='<svg viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h3.6l2 2.5H19a2 2 0 0 1 2 2V18a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/><path d="M3 10h18"/></svg>';
 const FOLDER_SVG='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M3 7a2 2 0 0 1 2-2h3.6l2 2.5H19a2 2 0 0 1 2 2V18a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/></svg>';
-const GRIP_SVG='<svg viewBox="0 0 24 24"><path d="M5 8h14M5 12h14M5 16h14"/></svg>';
 const CHEV_SVG='<svg viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg>';
 function renderFolderList(idx){
   const box=document.getElementById('folderList'); if(!box) return;
@@ -22410,25 +22406,27 @@ function reorderProject(dragId, targetId, after){
   renderProjectsList();
   if(!wasManual) showToast('Order is now Manual \u2014 sort options are under \u21C5 beside \u201cProjects\u201d');
 }
+/* A project is dragged by ANY part of its row (there is no handle). With a mouse or a pen the drag begins
+   after the pointer has moved 5 px, so a plain click still selects and a double-click still opens. With
+   a finger the row has to be held for a moment first (a quick swipe still scrolls the list). The drop
+   either reorders (a line shows above / below the row it will land on) or goes onto a folder row. */
 function startProjectDrag(e, p, row, listEl){
   if(e.button!==undefined && e.button!==0) return;
-  e.preventDefault(); e.stopPropagation();
-  const grip=e.currentTarget;
-  const sx=e.clientX, sy=e.clientY;
-  let dragging=false, ghost=null, target=null, after=false, folderSel=null, scrollV=0, raf=0;
-  try{ grip.setPointerCapture(e.pointerId); }catch(err){}
+  if(e.ctrlKey) return;                          // Ctrl+click is a right-click on a Mac
+  const sx=e.clientX, sy=e.clientY, isTouch=e.pointerType==='touch', pid=e.pointerId;
+  let dragging=false, ghost=null, target=null, after=false, folderSel=null, scrollV=0, raf=0, timer=0, last=null;
   const clearMarks=()=>{
     listEl.querySelectorAll('.drop-before,.drop-after').forEach(x=>x.classList.remove('drop-before','drop-after'));
     document.querySelectorAll('#folderList .folder-row.drop').forEach(x=>x.classList.remove('drop'));
   };
   const tick=()=>{ if(scrollV){ listEl.scrollTop+=scrollV; raf=requestAnimationFrame(tick); } else raf=0; };
-  const move=ev=>{
-    if(!dragging){
-      if(Math.hypot(ev.clientX-sx, ev.clientY-sy)<5) return;
-      dragging=true; row.classList.add('dragging');
-      ghost=document.createElement('div'); ghost.className='pr-ghost'; ghost.textContent=p.title||'Untitled Screenplay';
-      document.body.appendChild(ghost);
-    }
+  const begin=()=>{
+    dragging=true; row.classList.add('dragging'); document.body.classList.add('pr-dragging');
+    ghost=document.createElement('div'); ghost.className='pr-ghost'; ghost.textContent=p.title||'Untitled Screenplay';
+    document.body.appendChild(ghost);
+  };
+  const blockScroll=ev=>{ if(dragging && ev.cancelable) ev.preventDefault(); };
+  const place=ev=>{
     ghost.style.left=(ev.clientX+14)+'px'; ghost.style.top=(ev.clientY+6)+'px';
     clearMarks(); target=null; folderSel=null;
     const under=document.elementFromPoint(ev.clientX, ev.clientY);
@@ -22445,23 +22443,42 @@ function startProjectDrag(e, p, row, listEl){
     scrollV = ev.clientY<lr.top+28 ? -8 : (ev.clientY>lr.bottom-28 ? 8 : 0);
     if(scrollV && !raf) raf=requestAnimationFrame(tick);
   };
+  const move=ev=>{
+    if(ev.pointerId!==pid) return;
+    last=ev;
+    if(!dragging){
+      const d=Math.hypot(ev.clientX-sx, ev.clientY-sy);
+      if(isTouch){ if(d>8) end(ev,true); return; }       // the finger moved before the hold: the list scrolls instead
+      if(d<5) return;
+      begin();
+    }
+    place(ev);
+  };
   const end=(ev,cancel)=>{
-    grip.removeEventListener('pointermove', move); grip.removeEventListener('pointerup', up); grip.removeEventListener('pointercancel', cancelH);
-    document.removeEventListener('keydown', esc, true);
-    try{ grip.releasePointerCapture(e.pointerId); }catch(err){}
+    document.removeEventListener('pointermove', move); document.removeEventListener('pointerup', up); document.removeEventListener('pointercancel', cancelH);
+    document.removeEventListener('keydown', esc, true); document.removeEventListener('touchmove', blockScroll);
+    clearTimeout(timer);
     scrollV=0; if(raf){ cancelAnimationFrame(raf); raf=0; }
-    clearMarks(); row.classList.remove('dragging'); if(ghost) ghost.remove();
-    if(!dragging || cancel) return;
+    clearMarks(); row.classList.remove('dragging'); document.body.classList.remove('pr-dragging'); if(ghost) ghost.remove();
+    if(!dragging) return;
+    row._swallowClick=true; setTimeout(()=>{ row._swallowClick=false; }, 80);   // the click that ends a drag is not a selection
+    if(cancel) return;
     if(folderSel!==null){
       moveProjectToFolder(p.id, folderSel==='all' ? '' : folderSel.slice(2));
     } else if(target){
       reorderProject(p.id, target, after);
     }
   };
-  const up=ev=>end(ev,false), cancelH=ev=>end(ev,true);
+  const up=ev=>{ if(ev.pointerId===pid) end(ev,false); }, cancelH=ev=>{ if(ev.pointerId===pid) end(ev,true); };
   const esc=ev=>{ if(ev.key==='Escape'){ ev.preventDefault(); ev.stopPropagation(); end(ev,true); } };
-  grip.addEventListener('pointermove', move); grip.addEventListener('pointerup', up); grip.addEventListener('pointercancel', cancelH);
+  document.addEventListener('pointermove', move); document.addEventListener('pointerup', up); document.addEventListener('pointercancel', cancelH);
   document.addEventListener('keydown', esc, true);
+  if(isTouch){
+    timer=setTimeout(()=>{
+      begin(); document.addEventListener('touchmove', blockScroll, {passive:false});
+      place(last || {clientX:sx, clientY:sy});
+    }, 350);
+  }
 }
 async function renderProjectsList(){
   const listEl=document.getElementById('projectsList');
@@ -22504,18 +22521,15 @@ function projectRow(p, listEl){
   dateSpan.textContent=when+((landingFolderSel==='all' && p.folder) ? ' \u00B7 '+folderLabel(p.folder) : '');
   main.appendChild(titleSpan); main.appendChild(dateSpan);
   row.appendChild(main);
-  const grip=document.createElement('button'); grip.type='button'; grip.className='pr-grip'; grip.innerHTML=GRIP_SVG;
-  grip.title='Drag to reorder, or onto a folder to move it'; grip.setAttribute('aria-label','Drag to reorder');
-  grip.addEventListener('pointerdown', ev=>startProjectDrag(ev, p, row, listEl));
-  grip.addEventListener('click', ev=>ev.stopPropagation());
-  grip.addEventListener('dblclick', ev=>ev.stopPropagation());
-  row.appendChild(grip);
+  row.addEventListener('pointerdown', ev=>startProjectDrag(ev, p, row, listEl));
+  row.addEventListener('dragstart', ev=>ev.preventDefault());
   // Selection is updated IN PLACE rather than by re-rendering the whole
   // list. Re-rendering replaced the row's DOM node between the first and
   // second click of a double-click, so the browser fired `dblclick` on
   // the nearest common ancestor (the list container) instead of the row
   // itself — silently breaking double-click-to-open.
   row.addEventListener('click', ()=>{
+    if(row._swallowClick) return;
     if(landingSelectedId===p.id && !landingTrashOpen) return;
     const wasTrash=landingTrashOpen;
     landingTrashOpen=false;
