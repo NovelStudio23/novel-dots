@@ -17442,6 +17442,12 @@ function trashNote(note){
 // every deletion): letters removed one after another are joined into one entry instead of one each.
 let _ptrashRun=null, _ptrashForce=false;
 const PTRASH_MIN_WORDS=15;
+/* A paragraph taken IN FULL goes to the Trash by itself only if it is worth keeping as a piece of writing:
+   at least PTRASH_MIN_CHARS characters long, and not a one-line structural element. A character's name,
+   a scene heading, a transition or a parenthetical is deleted whole nearly every time it is changed, so
+   as a paragraph of its own it never counts (it still counts toward the PTRASH_MIN_WORDS total). */
+const PTRASH_MIN_CHARS=30;
+const PTRASH_SHORT_TYPES=['character','scene_heading','transition','parenthetical','new_act','end_of_act','sequence','shot','cast_list'];
 function trashScriptRange(range, run){
   try{
     if(!range || range.collapsed) return;
@@ -17468,12 +17474,13 @@ function trashScriptRange(range, run){
     }
     if(!paras.some(q=>q.x.trim())) return;
     // What goes to the Trash by itself is a deletion worth keeping as a piece of the script: a paragraph taken
-    // in full, or PTRASH_MIN_WORDS words or more. Smaller pieces (a word changed for another while polishing)
+    // in full that is at least PTRASH_MIN_CHARS characters long (and not a character name, scene heading,
+    // transition or the like), or PTRASH_MIN_WORDS words or more. Smaller pieces (a word changed for another while polishing)
     // stay out, unless the writer asks for them: "Delete and Keep in Trash" (deleteSelectionToTrash), or the
     // setting that keeps every deletion.
     if(!ptrashAll && !_ptrashForce){
       const words=paras.reduce((n,q)=>n+q.x.trim().split(/\s+/).filter(Boolean).length, 0);
-      const whole=paras.some(q=>q.len>0 && q.x.length>=q.len);
+      const whole=paras.some(q=>q.len>=PTRASH_MIN_CHARS && q.x.length>=q.len && !PTRASH_SHORT_TYPES.includes(q.t));
       if(words<PTRASH_MIN_WORDS && !whole) return;
     }
     const key=JSON.stringify(paras.map(q=>[q.t,q.x])), last=projectTrash.texts[0];
@@ -24733,7 +24740,7 @@ function pwGeneral(body){
       pwRow('Loop toolbar tabs', pwToggle('pwRibbonLoop', ribbonLoop), 'Off: the toolbar has two ends. On: keep scrolling past the last tab and the first one comes round again.')
     ])+
     pwCard('Trash', [
-      pwRow('Put every deleted text in the Trash', pwToggle('pwTrashAll', ptrashAll), 'Off: only a deletion worth keeping goes to the Trash by itself \u2014 selected text that is a whole paragraph or 15 words or more. For anything smaller, select it and use Delete and Keep in Trash (\u2318\u2325\u232B, or right-click). On: every deletion is kept, even one letter at a time with Backspace, and words or lines removed with a shortcut. Cut text is never put in the Trash \u2014 it waits on the clipboard \u2014 and neither is text you drag to move.'),
+      pwRow('Put every deleted text in the Trash', pwToggle('pwTrashAll', ptrashAll), 'Off: only a deletion worth keeping goes to the Trash by itself \u2014 selected text that is 15 words or more, or a whole paragraph of at least 30 characters (a character name, scene heading or transition never counts alone). For anything smaller, select it and use Delete and Keep in Trash (\u2318\u2325\u232B, or right-click). On: every deletion is kept, even one letter at a time with Backspace, and words or lines removed with a shortcut. Cut text is never put in the Trash \u2014 it waits on the clipboard \u2014 and neither is text you drag to move.'),
       pwRow('Delete Trash items after '+TRASH_DAYS+' days', pwToggle('pwTrashAuto', ptrashAutoPurge), 'Off: deleted text and notes stay in the Trash until you empty it, delete them one by one, or delete the script. On: each item is removed '+TRASH_DAYS+' days after it was deleted.')
     ])+
     pwCard('Find', [
