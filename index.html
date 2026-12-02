@@ -4024,12 +4024,39 @@ function flatOffsetInBlock(block, container, offset){
   r.setEnd(container, offset);
   return r.toString().length;
 }
+/* SELECTION DIRECTION
+   A selection has an anchor (where it began) and a focus (where it ends now). Dragging from the
+   end of a paragraph to its start is a BACKWARD selection: anchor after focus. A Range has no
+   direction (its start is always before its end), so code that reads the selection as a Range and
+   puts it back with removeAllRanges() + addRange() turns every backward selection into a forward
+   one, and the browser, which goes on extending a drag from the anchor, then fights the code.
+   selectionIsBackward() reads the direction; setSelectionDirected() puts a start / end pair back
+   with the direction it had. Everything that rewrites a selection should use these. */
+function selectionIsBackward(sel){
+  try{
+    if(!sel || !sel.rangeCount || sel.isCollapsed || !sel.anchorNode || !sel.focusNode) return false;
+    const c=document.createRange();
+    c.setStart(sel.anchorNode, sel.anchorOffset);
+    c.setEnd(sel.focusNode, sel.focusOffset);   // an end before the start collapses the Range
+    return c.collapsed;
+  }catch(err){ return false; }
+}
+function setSelectionDirected(sel, sc, so, ec, eo, backward){
+  if(backward) sel.setBaseAndExtent(ec, eo, sc, so);
+  else sel.setBaseAndExtent(sc, so, ec, eo);
+}
 /* Keeps the caret (and any selection) strictly inside a Parenthetical's own
    "(...)" — it must never land before the opening paren or after the closing
    one, whether via arrow keys, Home/End, or a mouse click. Reactive (runs on
    every selectionchange) rather than intercepting each individual input, so
    it robustly covers every way the caret could move. */
 function clampParentheticalCaret(){
+  /* Not while the mouse button is down: moving the caret or one end of the selection by code in
+     the middle of a drag makes the browser drop the drag (the selection then follows the pointer as
+     a bare caret). A drag that began after the closing paren -- every drag from the END of a
+     parenthetical back to its start -- was such a case, so it selected nothing; and one that began
+     before the opening paren did the same. The clamp is made once, as the button is released. */
+  if(_ptrDown) return;
   const sel=window.getSelection();
   if(!sel || !sel.rangeCount) return;
   const range=sel.getRangeAt(0);
@@ -4048,13 +4075,22 @@ function clampParentheticalCaret(){
   if(cso===so && ceo===eo) return;
   const startPos=textOffsetToNodeOffset(block, cso);
   const endPos=textOffsetToNodeOffset(block, ceo);
-  const nr=document.createRange();
-  nr.setStart(startPos.node, startPos.offset);
-  nr.setEnd(endPos.node, endPos.offset);
-  sel.removeAllRanges();
-  sel.addRange(nr);
+  /* The direction is kept: a drag from the closing paren back to the opening one must still end
+     at the opening one (it used to come out collapsed, so a backward drag selected nothing). */
+  const backward=selectionIsBackward(sel);
+  try{ setSelectionDirected(sel, startPos.node, startPos.offset, endPos.node, endPos.offset, backward); }
+  catch(err){
+    const nr=document.createRange();
+    nr.setStart(startPos.node, startPos.offset);
+    nr.setEnd(endPos.node, endPos.offset);
+    sel.removeAllRanges();
+    sel.addRange(nr);
+  }
 }
 document.addEventListener('selectionchange', clampParentheticalCaret);
+['pointerup','pointercancel'].forEach(function(t){
+  document.addEventListener(t, function(){ setTimeout(clampParentheticalCaret, 0); }, true);
+});
 /* AN EMPTY PARAGRAPH HOLDS ONE <br>
    A paragraph with nothing in it has no line box: its height is only the blank line above it
    (16 px), so a new line made by Return was one line too short (the lines below sat too close
@@ -4163,7 +4199,8 @@ function captureSelectionAcrossBlocks(){
   if(!sb || !eb) return null;
   return {
     startId:sb.dataset.id, startOffset:flatOffsetInBlock(sb, r.startContainer, r.startOffset),
-    endId:eb.dataset.id,   endOffset:flatOffsetInBlock(eb, r.endContainer, r.endOffset)
+    endId:eb.dataset.id,   endOffset:flatOffsetInBlock(eb, r.endContainer, r.endOffset),
+    back:selectionIsBackward(sel)
   };
 }
 function restoreSelectionAcrossBlocks(snap){
@@ -4174,9 +4211,8 @@ function restoreSelectionAcrossBlocks(snap){
   try{
     const s=textOffsetToNodeOffset(sb, clamp(snap.startOffset, 0, sb.textContent.length));
     const e=textOffsetToNodeOffset(eb, clamp(snap.endOffset, 0, eb.textContent.length));
-    const r=document.createRange();
-    r.setStart(s.node, s.offset); r.setEnd(e.node, e.offset);
-    const sel=window.getSelection(); sel.removeAllRanges(); sel.addRange(r);
+    const sel=window.getSelection();
+    setSelectionDirected(sel, s.node, s.offset, e.node, e.offset, !!snap.back);
     return true;
   }catch(err){ return false; }
 }
@@ -4734,7 +4770,7 @@ function normalizeLooseCaret(){
   return b;
 }
 function zoneOfNode(n){ const b=blockOfNode(n); return b ? (isTitlePageLine(b) ? 'title' : 'script') : null; }
-let _kbZone=null, _kbRange=null, _kbAt=0, _ptrDown=false;
+let _kbZone=null, _kbRange=null, _kbBack=false, _kbAt=0, _ptrDown=false;
 const KB_NAV_KEYS=['ArrowUp','ArrowDown','ArrowLeft','ArrowRight','Home','End','PageUp','PageDown'];
 document.addEventListener('pointerdown', function(){ _ptrDown=true; _kbAt=0; }, true);
 document.addEventListener('pointerup', function(){ _ptrDown=false; }, true);
@@ -4762,6 +4798,7 @@ content.addEventListener('keydown', function(e){
     if(b){
       _kbZone=isTitlePageLine(b) ? 'title' : 'script';
       _kbRange=sel.getRangeAt(0).cloneRange();
+      _kbBack=selectionIsBackward(sel);
       _kbAt=performance.now();
       // The plain cases are stopped here, before the browser moves anything.
       if(!e.shiftKey && !mod && sel.isCollapsed){
@@ -4786,9 +4823,43 @@ document.addEventListener('selectionchange', function(){
   if((za && za!==_kbZone) || (zf && zf!==_kbZone)){
     try{
       const r=_kbRange;
-      if(r.startContainer.isConnected && r.endContainer.isConnected){ sel.removeAllRanges(); sel.addRange(r.cloneRange()); }
+      if(r.startContainer.isConnected && r.endContainer.isConnected){ setSelectionDirected(sel, r.startContainer, r.startOffset, r.endContainer, r.endOffset, _kbBack); }
     }catch(err){}
   }
+});
+/* A MOUSE DRAG NEVER CROSSES BETWEEN THE TITLE PAGE AND THE SCRIPT
+   The keyboard cannot carry a selection across (guard above), and neither can the auto-scroll of a
+   drag; the plain drag could: pressing in the first paragraph and moving a little above its first
+   line (the blank line over it belongs to the title page's last field) made a selection that ran
+   into the title page, which the editing rules then refuse -- a backward drag to the start of the
+   first paragraph "did not select". While the button is down, if the focus has gone over to the
+   other side, it is put back at the edge of the anchor's side; the anchor stays, so the drag goes
+   on from the same place and the direction is kept. */
+/* The zone of a selection END: its paragraph's, or -- when the browser puts it between the
+   paragraphs, as it does over the blank line above the first one -- the side of the first script
+   paragraph that the gap lies on. */
+function zoneOfPoint(node, offset){
+  const z=zoneOfNode(node);
+  if(z) return z;
+  if(node===content){
+    const fb=firstBodyBlock();
+    if(!fb) return null;
+    return offset<Array.prototype.indexOf.call(content.children, fb) ? 'title' : 'script';
+  }
+  return null;
+}
+document.addEventListener('selectionchange', function(){
+  if(!_ptrDown) return;
+  const sel=window.getSelection();
+  if(!sel || !sel.rangeCount || sel.isCollapsed || !sel.anchorNode || !sel.focusNode) return;
+  if(!content.contains(sel.anchorNode) || !content.contains(sel.focusNode)) return;
+  const za=zoneOfPoint(sel.anchorNode, sel.anchorOffset), zf=zoneOfPoint(sel.focusNode, sel.focusOffset);
+  if(!za || !zf || za===zf) return;
+  let node=null, off=0;
+  if(za==='script'){ const fb=firstBodyBlock(); if(fb){ node=fb; off=0; } }
+  else { const tf=titleFields(), lf=tf[tf.length-1]; if(lf){ node=lf; off=lf.childNodes.length; } }
+  if(!node) return;
+  try{ sel.setBaseAndExtent(sel.anchorNode, sel.anchorOffset, node, off); }catch(err){}
 });
 /* Input that does not come from a key (phone and tablet keyboards, dictation,
    autocorrect): the same two rules. */
@@ -6244,11 +6315,12 @@ content.addEventListener('keydown', function(e){
     const hits=[];
     while(walker.nextNode()){ const n=walker.currentNode; if(r.intersectsNode(n)) hits.push(n); }
     const sc=r.startContainer, so=r.startOffset, ec=r.endContainer, eo=r.endOffset;
+    const wasBackward=selectionIsBackward(sel);
     hits.forEach(n=>{
       const a=(n===sc) ? so : 0, b=(n===ec) ? eo : n.data.length;
       n.data=n.data.slice(0, a)+n.data.slice(a, b).toUpperCase()+n.data.slice(b);
     });
-    try{ const nr=document.createRange(); nr.setStart(sc, so); nr.setEnd(ec, eo); sel.removeAllRanges(); sel.addRange(nr); }catch(err){}
+    try{ setSelectionDirected(sel, sc, so, ec, eo, wasBackward); }catch(err){}
     scheduleReflow(); scheduleSnapshot(); scheduleAutosave(); markSmartTypeDirty();
     return;
   }
@@ -16114,10 +16186,32 @@ document.addEventListener('mouseup', function(){
    start dragging the text itself) is left alone.
    ========================================================= */
 let _selScroll=null;
-const SEL_EDGE=48; // px inside the work area where the scroll starts
-function selScrollSpeed(over, edge){ // px per ms; over = how far past the edge zone's outer line (can be negative)
-  if(over<=0) return 0.05+0.30*clamp(1+over/edge, 0, 1);
-  return 0.35+1.25*clamp(over/150, 0, 1);
+/* HOW FAST IT SCROLLS
+   The speed follows how far the pointer is from where the scroll begins, and grows with it
+   smoothly, so a small move gives a small change and a long move a large one (as in Word and most
+   editors, but gentler: Word's own support pages say it scrolls "so quickly" at the edge that it is
+   hard to let go in the right place).
+   - The scroll begins SEL_EDGE px inside the work area's edge ("the inner line") at speed 0, so
+     the lines right at the edge can still be selected without the page running away.
+   - From the inner line to the edge the speed rises along a curve (distance^1.5) to SEL_V_EDGE
+     there: nearly nothing for the first few px, then steadily more. This part is the whole range
+     when the window fills the screen and the pointer cannot go any further.
+   - Beyond the edge (over the toolbar, past the window) it goes on rising in a straight line to
+     SEL_V_MAX at SEL_OUT px past the edge, and stays there. No step at the edge: the two parts
+     meet at the same speed.
+   - The speed actually used follows the pointer's speed with a short lag (SEL_TAU_UP when it
+     rises, SEL_TAU_DOWN when it falls), so a quick flick of the mouse does not make the page jump.
+   Units: px per ms on the screen (the zoom does not change it: it is what the eye sees). */
+const SEL_EDGE=96;       // px inside the work area where the scroll begins (smaller windows: a quarter of the size)
+const SEL_V_EDGE=0.70;   // px/ms with the pointer on the edge of the work area
+const SEL_V_MAX=2.40;    // px/ms at SEL_OUT px beyond the edge and further
+const SEL_OUT=220;       // px beyond the edge where the top speed is reached
+const SEL_TAU_UP=140;    // ms the speed takes to catch up when the pointer goes further out
+const SEL_TAU_DOWN=45;   // ms it takes to ease off when the pointer comes back
+function selScrollSpeed(d, zone){ // px per ms; d = how far past the inner line (<= 0: not scrolling)
+  if(d<=0) return 0;
+  if(d<=zone) return SEL_V_EDGE*Math.pow(d/zone, 1.5);
+  return SEL_V_EDGE+(SEL_V_MAX-SEL_V_EDGE)*clamp((d-zone)/SEL_OUT, 0, 1);
 }
 function sheetBounds(){
   const sheets=pageDecor.querySelectorAll('.page-sheet');
@@ -16141,7 +16235,7 @@ viewport.addEventListener('mousedown', function(e){
     const hitSel=Array.from(sel.getRangeAt(0).getClientRects()).some(q=>e.clientX>=q.left && e.clientX<=q.right && e.clientY>=q.top && e.clientY<=q.bottom);
     if(hitSel) return;
   }
-  _selScroll={x:e.clientX, y:e.clientY, raf:0, last:0};
+  _selScroll={x:e.clientX, y:e.clientY, raf:0, last:0, vx:0, vy:0};
 }, true);
 function selScrollTick(now){
   const st=_selScroll; if(!st) return;
@@ -16149,18 +16243,28 @@ function selScrollTick(now){
   const dt=st.last ? Math.min(50, now-st.last) : 16;
   st.last=now;
   const r=viewport.getBoundingClientRect();
-  let dy=0, dx=0;
-  if(st.y<r.top+SEL_EDGE) dy=+selScrollSpeed((r.top+SEL_EDGE-st.y)-SEL_EDGE, SEL_EDGE);        // pointer high: the page moves down
-  else if(st.y>r.bottom-SEL_EDGE) dy=-selScrollSpeed((st.y-(r.bottom-SEL_EDGE))-SEL_EDGE, SEL_EDGE);
-  if(st.x<r.left+SEL_EDGE) dx=+selScrollSpeed((r.left+SEL_EDGE-st.x)-SEL_EDGE, SEL_EDGE);
-  else if(st.x>r.right-SEL_EDGE) dx=-selScrollSpeed((st.x-(r.right-SEL_EDGE))-SEL_EDGE, SEL_EDGE);
+  // The zone is SEL_EDGE deep, but never more than a quarter of the work area (a small window).
+  const zy=Math.min(SEL_EDGE, r.height*0.25), zx=Math.min(SEL_EDGE, r.width*0.25);
+  let ty=0, tx=0;   // the speed the pointer asks for now
+  if(st.y<r.top+zy) ty=+selScrollSpeed((r.top+zy)-st.y, zy);                 // pointer high: the page moves down
+  else if(st.y>r.bottom-zy) ty=-selScrollSpeed(st.y-(r.bottom-zy), zy);
+  if(st.x<r.left+zx) tx=+selScrollSpeed((r.left+zx)-st.x, zx);
+  else if(st.x>r.right-zx) tx=-selScrollSpeed(st.x-(r.right-zx), zx);
+  // The speed in use goes to the asked speed with a short lag: slowly up, quickly down.
+  const ease=(v, t)=>{
+    const tau=(Math.abs(t)>Math.abs(v) && (t===0 || Math.sign(t)===Math.sign(v) || v===0)) ? SEL_TAU_UP : SEL_TAU_DOWN;
+    const nv=v+(t-v)*(1-Math.exp(-dt/tau));
+    return Math.abs(nv)<0.004 && t===0 ? 0 : nv;
+  };
+  st.vy=ease(st.vy||0, ty); st.vx=ease(st.vx||0, tx);
+  let dy=st.vy, dx=st.vx;
   if(!dy && !dx) return;
   const sb=sheetBounds();
   if(sb){ // stop at the first and the last sheet
-    if(dy>0 && sb.t>=r.top+40) dy=0;
-    if(dy<0 && sb.b<=r.bottom-40) dy=0;
-    if(dx>0 && sb.l>=r.left+40) dx=0;
-    if(dx<0 && sb.r<=r.right-40) dx=0;
+    if(dy>0 && sb.t>=r.top+40){ dy=0; st.vy=0; }
+    if(dy<0 && sb.b<=r.bottom-40){ dy=0; st.vy=0; }
+    if(dx>0 && sb.l>=r.left+40){ dx=0; st.vx=0; }
+    if(dx<0 && sb.r<=r.right-40){ dx=0; st.vx=0; }
   }
   if(!dy && !dx) return;
   pan.y+=dy*dt; if(!fixCenterOn) pan.x+=dx*dt;
@@ -23760,6 +23864,7 @@ function applyChangeCase(mode){
   if(readOnlyMode) return;
   const sel=window.getSelection();
   let r=_caseRange || (sel && sel.rangeCount ? sel.getRangeAt(0) : null);
+  const caseWasBackward=!_caseRange && selectionIsBackward(sel);
   _caseRange=null;
   if(!r) return;
   const root=caseEditableRoot(r.commonAncestorContainer);
@@ -23799,7 +23904,7 @@ function applyChangeCase(mode){
     if(out!==s){ n.data=out; blocksTouched.add(block); }
   });
   // Same lengths throughout, so the selection is put back exactly.
-  try{ sel.removeAllRanges(); sel.addRange(keep); }catch(err){}
+  try{ setSelectionDirected(sel, keep.startContainer, keep.startOffset, keep.endContainer, keep.endOffset, caseWasBackward); }catch(err){ try{ sel.removeAllRanges(); sel.addRange(keep); }catch(e2){} }
   if(!blocksTouched.size) return;
   if(root===content){
     const blocks=Array.from(blocksTouched);
@@ -25161,13 +25266,17 @@ function correctDragSelectionOverrun(){
   if(!atVeryStartOfEndBlock) return;
   const prev=endBlock.previousElementSibling;
   if(!prev || !prev.classList.contains('line-block')) return;
-  const newRange=document.createRange();
-  newRange.setStart(range.startContainer, range.startOffset);
+  const backward=selectionIsBackward(sel);
   const lastText=lastTextNodeIn(prev);
-  if(lastText) newRange.setEnd(lastText, lastText.length);
-  else newRange.setEnd(prev, 0);
-  sel.removeAllRanges();
-  sel.addRange(newRange);
+  const endNode=lastText||prev, endOff=lastText ? lastText.length : 0;
+  try{ setSelectionDirected(sel, range.startContainer, range.startOffset, endNode, endOff, backward); }
+  catch(err){
+    const newRange=document.createRange();
+    newRange.setStart(range.startContainer, range.startOffset);
+    newRange.setEnd(endNode, endOff);
+    sel.removeAllRanges();
+    sel.addRange(newRange);
+  }
 }
 content.addEventListener('pointermove', moveLongPress);
 content.addEventListener('pointerup', function(){ cancelLongPress(); isPointerDownInContent=false; updateSelectionCursorState(); correctDragSelectionOverrun(); renderTextSelectionHighlight(); });
